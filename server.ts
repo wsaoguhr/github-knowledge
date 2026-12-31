@@ -81,8 +81,10 @@ app.post("/api/repo/index", async (req, res) => {
   res.flushHeaders?.();
 
   let aborted = false;
-  req.on("close", () => {
-    aborted = true;
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      aborted = true;
+    }
   });
 
   try {
@@ -187,11 +189,15 @@ app.post("/api/repo/index", async (req, res) => {
       indexedAt: entry.indexedAt,
       cached: false,
     });
-    res.end();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to index repository.";
-    writeSseEvent(res, "error", { error: message });
-    res.end();
+    if (!res.writableEnded) {
+      const message = err instanceof Error ? err.message : "Failed to index repository.";
+      writeSseEvent(res, "error", { error: message });
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 
@@ -286,8 +292,10 @@ app.post("/api/repo/chat", async (req, res) => {
   res.flushHeaders?.();
 
   let aborted = false;
-  req.on("close", () => {
-    aborted = true;
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      aborted = true;
+    }
   });
 
   try {
@@ -342,26 +350,33 @@ Rules:
       model: MODEL_CHAT,
       input: promptInput,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: "low" },
       stream: true,
       store: false,
     });
 
+    let emittedText = false;
     for await (const event of stream) {
       if (aborted) break;
-      if (event.event_type === "step.delta" && event.delta.type === "text" && event.delta.text) {
+      if (event.event_type === "step.delta" && event.delta?.type === "text" && event.delta.text) {
+        emittedText = true;
         writeSseEvent(res, "delta", { text: event.delta.text });
       }
     }
 
-    if (!aborted) {
+    if (!aborted && !emittedText) {
+      writeSseEvent(res, "error", {
+        error: "The model returned an empty response. Please try rephrasing your question.",
+      });
+    } else if (!aborted) {
       writeSseEvent(res, "done", { ok: true });
-      res.end();
     }
   } catch (err) {
-    if (!aborted) {
+    if (!aborted && !res.writableEnded) {
       const { message: errMsg } = extractGeminiError(err);
       writeSseEvent(res, "error", { error: errMsg });
+    }
+  } finally {
+    if (!res.writableEnded) {
       res.end();
     }
   }
@@ -395,8 +410,10 @@ app.post("/api/repo/analyze", async (req, res) => {
   res.flushHeaders?.();
 
   let aborted = false;
-  req.on("close", () => {
-    aborted = true;
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      aborted = true;
+    }
   });
 
   try {
@@ -448,7 +465,28 @@ ${treeOverview}
 Key Source Files:
 ${coreFilesSnippet}`;
     } else if (mode === "bugs") {
-      promptInput = `Perform a careful **Bug Detection & Code Quality Review** on the indexed source files of \`${indexed.metadata.fullName}\`.
+      if (targetFilePath) {
+        const safePath = validateRelativeRepoPath(targetFilePath);
+        const cachedFile = indexed.files.find((f) => f.path === safePath);
+        const content = (cachedFile?.content || targetFileContent || "").slice(0, 18000);
+        if (!content) {
+          writeSseEvent(res, "error", { error: "File content is empty or unavailable." });
+          res.end();
+          return;
+        }
+        const lang = detectLanguage(safePath);
+        systemInstruction = `You are a principal software engineer performing a focused bug, edge-case, and security review of a single file inside "${indexed.metadata.fullName}". Only cite issues genuinely present in the code.`;
+        promptInput = `Review \`${safePath}\` for bugs, unhandled edge cases, error-handling gaps, typing issues, and security risks.
+Structure your response with:
+1. **File Summary** (overall hygiene observed)
+2. **Findings** (Severity: High / Medium / Low, exact line or function reference, root cause, and concrete fixed snippet)
+3. **Quick Hardening Tips**
+
+\`\`\`${lang}
+${content}
+\`\`\``;
+      } else {
+        promptInput = `Perform a careful **Bug Detection & Code Quality Review** on the indexed source files of \`${indexed.metadata.fullName}\`.
 Only report **real, evidence-backed issues** you can actually see in the provided code. Do not invent hypothetical bugs in unseen files.
 Structure your report with:
 1. **Summary** (overall code hygiene observed across the ${Math.min(indexed.files.length, 14)} reviewed files)
@@ -457,6 +495,7 @@ Structure your report with:
 
 Key Source Files:
 ${coreFilesSnippet}`;
+      }
     } else if (mode === "commits") {
       const commitsText =
         indexed.commits.length > 0
@@ -501,26 +540,33 @@ ${content}
       model: MODEL_CHAT,
       input: promptInput,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: "low" },
       stream: true,
       store: false,
     });
 
+    let emittedText = false;
     for await (const event of stream) {
       if (aborted) break;
-      if (event.event_type === "step.delta" && event.delta.type === "text" && event.delta.text) {
+      if (event.event_type === "step.delta" && event.delta?.type === "text" && event.delta.text) {
+        emittedText = true;
         writeSseEvent(res, "delta", { text: event.delta.text });
       }
     }
 
-    if (!aborted) {
+    if (!aborted && !emittedText) {
+      writeSseEvent(res, "error", {
+        error: "The model returned an empty analysis. Please try generating again.",
+      });
+    } else if (!aborted) {
       writeSseEvent(res, "done", { ok: true });
-      res.end();
     }
   } catch (err) {
-    if (!aborted) {
+    if (!aborted && !res.writableEnded) {
       const { message: errMsg } = extractGeminiError(err);
       writeSseEvent(res, "error", { error: errMsg });
+    }
+  } finally {
+    if (!res.writableEnded) {
       res.end();
     }
   }

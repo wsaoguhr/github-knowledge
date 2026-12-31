@@ -65,7 +65,7 @@ const STEPS: PipelineStep[] = [
     whatHappens:
       "Each code chunk is sent in batches to the embedding model, which turns the meaning of the code and file path into a high-dimensional list of numbers (a vector). Code that performs similar tasks ends up pointing in similar mathematical directions—even if it uses different variable names.",
     technicalDetail:
-      "RepoLens calls Gemini Embedding (gemini-embedding-2) via the @google/genai server SDK in batches of 16 chunks. If embeddings are temporarily unavailable, it falls back seamlessly and transparently to normalized TF-IDF term vectors.",
+      "RepoLens calls Gemini Embedding (gemini-embedding-2) via the @google/genai server SDK with bounded concurrency (8 workers, 1 chunk per call for distinct 3072-dim vectors). If embeddings are temporarily unavailable, it falls back cleanly to normalized TF-IDF term vectors.",
     realExample:
       "Chunk text -> [0.024, -0.081, 0.145, ... ] (dense floating-point vector)\nStored alongside term-frequency map for hybrid scoring.",
     blueprintStack: "OpenAI Embedding Models + Pinecone / Qdrant",
@@ -95,14 +95,14 @@ const STEPS: PipelineStep[] = [
     realExample:
       "Event 1: event: citations (file paths + line numbers + scores)\nEvent 2..N: event: delta (streamed Markdown tokens)",
     blueprintStack: "OpenAI / Claude + Streaming API",
-    liveStack: "Gemini Interactions API (gemini-helium) via SSE stream",
+    liveStack: "Gemini Interactions API (gemini-3.5-flash-lite) via SSE stream",
   },
 ];
 
 const STACK_COMPARISON = [
   { layer: "Frontend", reference: "Next.js, Tailwind CSS, shadcn/ui", running: "React 19, Vite, Tailwind CSS v4, Lucide" },
   { layer: "Backend", reference: "Node.js, Express.js", running: "Express.js (server.ts) + SSE streaming" },
-  { layer: "AI & Chat", reference: "OpenAI / Claude, LangChain", running: "@google/genai Interactions API (gemini-helium)" },
+  { layer: "AI & Chat", reference: "OpenAI / Claude, LangChain", running: "@google/genai Interactions API (gemini-3.5-flash-lite)" },
   { layer: "Embeddings", reference: "Embedding Models", running: "gemini-embedding-2 (server-side)" },
   { layer: "Vector Store", reference: "Pinecone / Qdrant", running: "In-memory LRU vector store + Cosine similarity" },
   { layer: "Persistence", reference: "PostgreSQL, Prisma ORM, Redis", running: "Server LRU cache + Browser localStorage history" },

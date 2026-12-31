@@ -109,6 +109,13 @@ export function ChatPanel({
         );
       }
     } finally {
+      onChangeMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId && !m.content.trim()
+            ? { ...m, content: "**No response received.** Please try asking again." }
+            : m
+        )
+      );
       setIsStreaming(false);
       abortRef.current = null;
     }

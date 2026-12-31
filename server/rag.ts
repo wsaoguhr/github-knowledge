@@ -141,33 +141,39 @@ export async function embedChunks(
 
   try {
     const ai = getGeminiClient();
-    const BATCH_SIZE = 16;
+    const CONCURRENCY = 8;
+    let cursor = 0;
     let dims = 0;
+    let embeddedCount = 0;
 
-    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
-      const batch = chunks.slice(i, i + BATCH_SIZE);
-      const texts = batch.map(
-        (c) => `File: ${c.filePath} (lines ${c.startLine}-${c.endLine})\n${c.content.slice(0, 1800)}`
-      );
+    async function worker() {
+      while (cursor < chunks.length) {
+        const idx = cursor++;
+        const chunk = chunks[idx];
+        const text = `File: ${chunk.filePath} (lines ${chunk.startLine}-${chunk.endLine})\n${chunk.content.slice(0, 1800)}`;
 
-      const response = await ai.models.embedContent({
-        model: MODEL_EMBED,
-        contents: texts,
-      });
+        const response = await ai.models.embedContent({
+          model: MODEL_EMBED,
+          contents: text,
+        });
 
-      const embeddings = response.embeddings || [];
-      if (embeddings.length !== batch.length) {
-        throw new Error("Embedding response count mismatch");
-      }
-
-      for (let j = 0; j < batch.length; j++) {
-        const values = embeddings[j]?.values;
-        if (!Array.isArray(values) || values.length === 0) {
-          throw new Error("Empty embedding vector returned");
+        const values = response.embeddings?.[0]?.values;
+        if (Array.isArray(values) && values.length > 0) {
+          chunk.embedding = values;
+          if (!dims) dims = values.length;
+          embeddedCount++;
         }
-        batch[j].embedding = values;
-        if (!dims) dims = values.length;
       }
+    }
+
+    const workers = Array.from(
+      { length: Math.min(CONCURRENCY, chunks.length) },
+      () => worker()
+    );
+    await Promise.all(workers);
+
+    if (embeddedCount < Math.ceil(chunks.length * 0.5) || dims === 0) {
+      throw new Error("Insufficient vector embeddings returned.");
     }
 
     return { mode: "vector", dims };
@@ -198,7 +204,7 @@ export async function searchRepository(
       const ai = getGeminiClient();
       const embedRes = await ai.models.embedContent({
         model: MODEL_EMBED,
-        contents: [cleanQuery],
+        contents: cleanQuery,
       });
       const vec = embedRes.embeddings?.[0]?.values;
       if (Array.isArray(vec) && vec.length > 0) {

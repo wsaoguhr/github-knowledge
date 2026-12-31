@@ -18,33 +18,45 @@ async function parseSseStream(
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const processBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length > 0) {
+      try {
+        const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+        onEvent(eventName, parsed);
+      } catch {
+        // Ignore malformed partial frame
+      }
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    if (done) {
+      const finalChunk = decoder.decode();
+      if (finalChunk) buffer += finalChunk.replace(/\r\n/g, "\n");
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
     const blocks = buffer.split("\n\n");
     buffer = blocks.pop() || "";
 
     for (const block of blocks) {
-      let eventName = "message";
-      const dataLines: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) {
-          eventName = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trim());
-        }
-      }
-      if (dataLines.length > 0) {
-        try {
-          const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-          onEvent(eventName, parsed);
-        } catch {
-          // Ignore malformed partial frame
-        }
-      }
+      processBlock(block);
     }
+  }
+
+  if (buffer.trim()) {
+    processBlock(buffer);
   }
 }
 
