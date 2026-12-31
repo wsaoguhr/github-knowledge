@@ -1,0 +1,6 @@
+{
+  "name": "RepoLens — GitHub Knowledge Assistant",
+  "description": "Paste any GitHub repository URL to index its codebase, run semantic vector search, chat with your code, detect bugs, generate documentation, and analyze commit history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
